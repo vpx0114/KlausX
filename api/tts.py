@@ -1,10 +1,20 @@
 import asyncio
-from http.server import BaseHTTPRequestHandler
-import json
 import re
-from urllib.parse import parse_qs, urlparse
 
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 import edge_tts
+
+app = FastAPI(title="Herr Klaus Edge-TTS")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Klaus-Voice", "X-Klaus-Voice-Tier"],
+)
 
 PROSODY_MAP = {
     "jahldor_1": ("de-DE-KillianNeural", "+16%", "-4Hz", "+8%",  "uz-UZ-SardorNeural", "+15%", "-3Hz", "+8%"),
@@ -95,68 +105,42 @@ async def _synth_one(text: str, voice: str, rate: str, pitch: str, volume: str) 
     return bytes(audio)
 
 
-async def _synth_bilingual(text: str, tier: str, bilingual: bool) -> bytes:
-    de_v, de_r, de_p, de_vol, uz_v, uz_r, uz_p, uz_vol = PROSODY_MAP.get(tier, PROSODY_MAP["odatiy"])
-    segments = split_bilingual_segments(text) if bilingual else [("de", text)]
-    tasks = [
+@app.get("/")
+@app.get("/health")
+def health():
+    return {"ok": True, "engine": "Herr Klaus Edge-TTS Vercel"}
+
+
+@app.get("/tts")
+async def tts(
+    text: str = Query(..., min_length=1, max_length=2000),
+    mood: str = Query("odatiy"),
+    tier: str | None = Query(None),
+    bilingual: bool = Query(True),
+):
+    clean = text.strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Empty text")
+
+    t_key = (tier or mood or "odatiy").strip()
+    de_v, de_r, de_p, de_vol, uz_v, uz_r, uz_p, uz_vol = PROSODY_MAP.get(t_key, PROSODY_MAP["odatiy"])
+    segments = split_bilingual_segments(clean) if bilingual else [("de", clean)]
+    parts = await asyncio.gather(*[
         _synth_one(chunk, de_v, de_r, de_p, de_vol)
         if lang == "de"
         else _synth_one(chunk, uz_v, uz_r, uz_p, uz_vol)
         for lang, chunk in segments
-    ]
-    parts = await asyncio.gather(*tasks)
-    return b"".join(parts)
+    ])
+    mp3 = b"".join(parts)
+    if not mp3:
+        raise HTTPException(status_code=502, detail="No audio generated")
 
-
-class handler(BaseHTTPRequestHandler):
-    def _send_cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Gemini-Api-Key")
-        self.send_header("Access-Control-Expose-Headers", "X-Klaus-Voice, X-Klaus-Voice-Tier")
-
-    def do_OPTIONS(self) -> None:
-        self.send_response(204)
-        self._send_cors()
-        self.end_headers()
-
-    def do_GET(self) -> None:
-        parsed = urlparse(self.path)
-        if parsed.path.endswith("/health"):
-            body = json.dumps({"ok": True, "engine": "Herr Klaus Edge-TTS Vercel"}).encode("utf-8")
-            self.send_response(200)
-            self._send_cors()
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        qs = parse_qs(parsed.query)
-        text = (qs.get("text", [""])[0] or "").strip()
-        if not text:
-            self.send_response(400)
-            self._send_cors()
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"error":"Empty text"}')
-            return
-
-        tier = (qs.get("tier", [""])[0] or qs.get("mood", ["odatiy"])[0] or "odatiy").strip()
-        bilingual = qs.get("bilingual", ["true"])[0].lower() != "false"
-
-        try:
-            mp3 = asyncio.run(_synth_bilingual(text, tier, bilingual))
-            self.send_response(200)
-            self._send_cors()
-            self.send_header("Content-Type", "audio/mpeg")
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.send_header("X-Klaus-Voice-Tier", tier)
-            self.end_headers()
-            self.wfile.write(mp3)
-        except Exception as exc:
-            err = json.dumps({"error": str(exc)}).encode("utf-8")
-            self.send_response(502)
-            self._send_cors()
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(err)
+    return Response(
+        content=mp3,
+        media_type="audio/mpeg",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Klaus-Voice": f"{uz_v}+{de_v}",
+            "X-Klaus-Voice-Tier": t_key,
+        },
+    )
