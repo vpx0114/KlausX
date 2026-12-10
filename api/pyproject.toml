@@ -1,2 +1,2 @@
 [tool.vercel]
-entrypoint = "tts:handler"
+entrypoint = "api.tts:app"
