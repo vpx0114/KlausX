@@ -1,6 +1,0 @@
-{
-  "rewrites": [
-    { "source": "/tts", "destination": "/api/tts.py" },
-    { "source": "/health", "destination": "/api/tts.py" }
-  ]
-}
