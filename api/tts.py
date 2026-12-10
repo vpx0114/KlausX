@@ -1,5 +1,6 @@
 import asyncio
 import re
+from typing import List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -64,8 +65,8 @@ def _classify_segment(seg: str) -> str:
     return "de" if len(_GERMAN_HINT_RE.findall(s)) > len(_UZBEK_HINT_RE.findall(s)) else "uz"
 
 
-def split_bilingual_segments(text: str) -> list[tuple[str, str]]:
-    raw_chunks: list[tuple[str, str]] = []
+def split_bilingual_segments(text: str) -> List[Tuple[str, str]]:
+    raw_chunks: List[Tuple[str, str]] = []
     pos = 0
     for m in _QUOTED_RE.finditer(text):
         before = text[pos : m.start()].strip()
@@ -87,7 +88,7 @@ def split_bilingual_segments(text: str) -> list[tuple[str, str]]:
     if not raw_chunks:
         return [(_classify_segment(text), text.strip())]
 
-    merged: list[tuple[str, str]] = []
+    merged: List[Tuple[str, str]] = []
     for lang, chunk in raw_chunks:
         if merged and merged[-1][0] == lang:
             merged[-1] = (lang, f"{merged[-1][1]} {chunk}")
@@ -115,7 +116,7 @@ def health():
 async def tts(
     text: str = Query(..., min_length=1, max_length=2000),
     mood: str = Query("odatiy"),
-    tier: str | None = Query(None),
+    tier: Optional[str] = Query(None),
     bilingual: bool = Query(True),
 ):
     clean = text.strip()
