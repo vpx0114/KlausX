@@ -1,2 +1,11 @@
+[project]
+name = "klaus-tts"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = [
+  "fastapi>=0.115.0",
+  "edge-tts>=7.0.0",
+]
+
 [tool.vercel]
 entrypoint = "api.tts:app"
